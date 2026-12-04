@@ -1,4 +1,5 @@
 import process from "node:process";
+import { isPaidHostEventTypeCheckout } from "@calcom/features/eventtypes/lib/hostEventBilling";
 import { prisma } from "@calcom/prisma";
 import type { NextApiRequest, NextApiResponse } from "next";
 import Stripe from "stripe";
@@ -65,7 +66,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(200).end();
   }
   const checkout = event.data.object as Stripe.Checkout.Session;
-  if (checkout.payment_status !== "paid" || checkout.metadata?.purpose !== "host_event_type_credit") {
+  if (!isPaidHostEventTypeCheckout(checkout)) {
     return res.status(200).end();
   }
 
