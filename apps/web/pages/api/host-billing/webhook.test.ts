@@ -52,7 +52,10 @@ const payload = JSON.stringify({
     object: {
       id: "cs_test_host_billing",
       object: "checkout.session",
+      mode: "payment",
       payment_status: "paid",
+      currency: "usd",
+      amount_total: 100,
       metadata: { purpose: "host_event_type_credit" },
       payment_intent: "pi_test_host_billing",
     },
@@ -145,6 +148,59 @@ describe("host billing webhook", () => {
 
   it("rejects an invalid signature without granting credit", async () => {
     expect(await deliver("invalid")).toBe(400);
+    expect(state.credits).toBe(0);
+  });
+
+  it("does not grant a credit when the session was not charged the event type price", async () => {
+    const underpaid = JSON.stringify({
+      id: "evt_test_host_billing_underpaid",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_test_host_billing",
+          object: "checkout.session",
+          mode: "payment",
+          payment_status: "paid",
+          currency: "usd",
+          amount_total: 0,
+          metadata: { purpose: "host_event_type_credit" },
+          payment_intent: "pi_test_host_billing",
+        },
+      },
+    });
+    const signature = stripe.webhooks.generateTestHeaderString({
+      payload: underpaid,
+      secret: webhookSecret,
+    });
+    expect(await deliver(signature, underpaid)).toBe(200);
+    expect(state.credits).toBe(0);
+    expect(state.status).toBe("pending");
+  });
+
+  it("does not grant a credit when the session is in another currency", async () => {
+    const foreignCurrency = JSON.stringify({
+      id: "evt_test_host_billing_currency",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_test_host_billing",
+          object: "checkout.session",
+          mode: "payment",
+          payment_status: "paid",
+          currency: "eur",
+          amount_total: 100,
+          metadata: { purpose: "host_event_type_credit" },
+          payment_intent: "pi_test_host_billing",
+        },
+      },
+    });
+    const signature = stripe.webhooks.generateTestHeaderString({
+      payload: foreignCurrency,
+      secret: webhookSecret,
+    });
+    expect(await deliver(signature, foreignCurrency)).toBe(200);
     expect(state.credits).toBe(0);
   });
 });

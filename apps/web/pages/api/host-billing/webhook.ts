@@ -1,4 +1,8 @@
 import process from "node:process";
+import {
+  HOST_EVENT_TYPE_CHECKOUT_PURPOSE,
+  isPaidHostEventTypeCheckout,
+} from "@calcom/features/eventtypes/lib/hostEventBilling";
 import { prisma } from "@calcom/prisma";
 import type { NextApiRequest, NextApiResponse } from "next";
 import Stripe from "stripe";
@@ -65,7 +69,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(200).end();
   }
   const checkout = event.data.object as Stripe.Checkout.Session;
-  if (checkout.payment_status !== "paid" || checkout.metadata?.purpose !== "host_event_type_credit") {
+  if (!isPaidHostEventTypeCheckout(checkout)) {
+    // A session created for this purpose but paid on other terms (coupon, tax,
+    // price change) is ignored, so surface it instead of dropping it silently.
+    if (checkout.metadata?.purpose === HOST_EVENT_TYPE_CHECKOUT_PURPOSE) {
+      console.warn("Ignoring host billing checkout that does not match the credit terms", {
+        sessionId: checkout.id,
+        mode: checkout.mode,
+        paymentStatus: checkout.payment_status,
+        amountTotal: checkout.amount_total,
+        currency: checkout.currency,
+      });
+    }
     return res.status(200).end();
   }
 
