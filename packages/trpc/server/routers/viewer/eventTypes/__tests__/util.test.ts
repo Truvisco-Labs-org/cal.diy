@@ -6,9 +6,17 @@ import type { authedProcedure } from "../../../procedures/authedProcedure";
 import { createEventPbacProcedure, ensureEmailOrPhoneNumberIsPresent } from "../util";
 
 describe("createEventPbacProcedure", () => {
+  const mockMembershipFindUnique = vi.fn();
+  const mockTeamFindUnique = vi.fn();
   const mockPrisma = {
     eventType: {
       findUnique: vi.fn(),
+    },
+    membership: {
+      findUnique: mockMembershipFindUnique,
+    },
+    team: {
+      findUnique: mockTeamFindUnique,
     },
   } as unknown as PrismaClient;
 
@@ -28,6 +36,13 @@ describe("createEventPbacProcedure", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Team owners can act on team events by default; individual tests override this.
+    mockMembershipFindUnique.mockResolvedValue({
+      role: MembershipRole.OWNER,
+      accepted: true,
+      team: { parentId: null },
+    });
+    mockTeamFindUnique.mockResolvedValue({ parentId: null });
   });
 
   describe("personal events", () => {
@@ -198,11 +213,19 @@ describe("createEventPbacProcedure", () => {
 
     it("should allow org admin without team membership to access team event", async () => {
       mockPrisma.eventType.findUnique = vi.fn().mockResolvedValue(teamEvent);
+      mockMembershipFindUnique.mockImplementation(
+        (args: { where: { userId_teamId: { teamId: number } } }) => {
+          if (args.where.userId_teamId.teamId === 50) {
+            return Promise.resolve({ role: MembershipRole.OWNER, accepted: true });
+          }
+          return Promise.resolve(null);
+        }
+      );
+      mockTeamFindUnique.mockResolvedValue({ parentId: 50 });
 
       const procedure = createEventPbacProcedure("eventType.update");
       const middleware = getMiddleware(procedure);
 
-      // PermissionCheckService stub always returns true, so org admin access is always granted
       await expect(
         middleware({
           ctx: mockCtx,
@@ -214,6 +237,54 @@ describe("createEventPbacProcedure", () => {
           meta: undefined,
         })
       ).resolves.not.toThrow();
+    });
+
+    it("should deny a user who is not a team member from accessing a team event", async () => {
+      mockPrisma.eventType.findUnique = vi.fn().mockResolvedValue(teamEvent);
+      mockMembershipFindUnique.mockResolvedValue(null);
+      mockTeamFindUnique.mockResolvedValue({ parentId: null });
+
+      const procedure = createEventPbacProcedure("eventType.update");
+      const middleware = getMiddleware(procedure);
+
+      await expect(
+        middleware({
+          ctx: mockCtx,
+          input: { id: 2 },
+          next: mockNext,
+          path: "test",
+          type: "mutation",
+          getRawInput: async () => ({}),
+          meta: undefined,
+        })
+      ).rejects.toThrow("Permission required: eventType.update");
+    });
+
+    it("should deny a team member whose role is not in the fallback roles", async () => {
+      mockPrisma.eventType.findUnique = vi.fn().mockResolvedValue(teamEvent);
+      mockMembershipFindUnique.mockResolvedValue({
+        role: MembershipRole.MEMBER,
+        accepted: true,
+        team: { parentId: null },
+      });
+
+      const procedure = createEventPbacProcedure("eventType.delete", [
+        MembershipRole.ADMIN,
+        MembershipRole.OWNER,
+      ]);
+      const middleware = getMiddleware(procedure);
+
+      await expect(
+        middleware({
+          ctx: mockCtx,
+          input: { id: 2 },
+          next: mockNext,
+          path: "test",
+          type: "mutation",
+          getRawInput: async () => ({}),
+          meta: undefined,
+        })
+      ).rejects.toThrow("Permission required: eventType.delete");
     });
   });
 
@@ -419,7 +490,7 @@ describe("createEventPbacProcedure", () => {
       const procedure = createEventPbacProcedure("eventType.delete");
       const middleware = getMiddleware(procedure);
 
-      // PermissionCheckService stub always returns true
+      // The default owner membership grants the requested permission
       await expect(
         middleware({
           ctx: mockCtx,
@@ -439,7 +510,7 @@ describe("createEventPbacProcedure", () => {
       const procedure = createEventPbacProcedure("eventType.create", [MembershipRole.OWNER]);
       const middleware = getMiddleware(procedure);
 
-      // PermissionCheckService stub always returns true
+      // The default owner membership matches the OWNER fallback role
       await expect(
         middleware({
           ctx: mockCtx,

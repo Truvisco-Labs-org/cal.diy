@@ -94,7 +94,7 @@ describe("getHandler", () => {
   });
 });
 
-describe("getBookings - stub PermissionCheckService behavior", () => {
+describe("getBookings - membership-based permissions", () => {
   const mockUser = {
     id: 1,
     email: "user@example.com",
@@ -153,6 +153,7 @@ describe("getBookings - stub PermissionCheckService behavior", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPrisma.membership.findMany = vi.fn().mockResolvedValue([]);
     mockKysely = createMockKysely();
   });
 
