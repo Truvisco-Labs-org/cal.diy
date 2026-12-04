@@ -71,11 +71,24 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     await prisma.$transaction(async (transaction) => {
-      const purchase = await transaction.hostEventPurchase.findUnique({
+      let purchase = await transaction.hostEventPurchase.findUnique({
         where: { stripeCheckoutSessionId: checkout.id },
         select: { userId: true, status: true },
       });
-      if (!purchase) throw new Error("Checkout purchase is not recorded yet");
+      if (!purchase) {
+        // /api/host-billing/checkout records the purchase only after Stripe
+        // creates the session. If that insert failed, the payment is real but
+        // the row is missing and every retry would fail forever. Recover the
+        // owner from the client_reference_id this service sets on the session.
+        const recoveredUserId = Number(checkout.client_reference_id);
+        if (!Number.isInteger(recoveredUserId) || recoveredUserId <= 0) {
+          throw new Error("Checkout purchase is not recorded yet");
+        }
+        purchase = await transaction.hostEventPurchase.create({
+          data: { userId: recoveredUserId, stripeCheckoutSessionId: checkout.id },
+          select: { userId: true, status: true },
+        });
+      }
       if (purchase.status === "paid" || purchase.status === "refunded") return;
 
       const paymentIntent = typeof checkout.payment_intent === "string" ? checkout.payment_intent : null;
