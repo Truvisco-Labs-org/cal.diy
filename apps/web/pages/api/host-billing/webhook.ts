@@ -2,6 +2,7 @@ import process from "node:process";
 import { prisma } from "@calcom/prisma";
 import type { NextApiRequest, NextApiResponse } from "next";
 import Stripe from "stripe";
+import { readRequestBody, RequestBodyTooLargeError } from "../../../modules/host-billing/lib/readRequestBody";
 
 export const config = { api: { bodyParser: false } };
 
@@ -14,13 +15,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(503).end();
   }
 
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  let body: Buffer;
+  try {
+    body = await readRequestBody(req);
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) return res.status(413).end();
+    throw error;
+  }
 
   const stripe = new Stripe(secretKey, { apiVersion: "2020-08-27" });
   let event: Stripe.Event;
   try {
-    event = stripe.webhooks.constructEvent(Buffer.concat(chunks), signature, webhookSecret);
+    event = stripe.webhooks.constructEvent(body, signature, webhookSecret);
   } catch {
     return res.status(400).end();
   }
