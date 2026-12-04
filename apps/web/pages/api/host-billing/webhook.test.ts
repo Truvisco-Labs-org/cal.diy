@@ -3,16 +3,32 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = { status: "pending", credits: 0, refundRecorded: false };
+const state = {
+  status: "pending",
+  credits: 0,
+  refundRecorded: false,
+  purchaseMissing: false,
+  purchaseCreated: false,
+};
 vi.mock("@calcom/prisma", () => ({
   prisma: {
     $transaction: async (callback: (transaction: unknown) => Promise<unknown>) =>
       callback({
         hostEventPurchase: {
-          findUnique: async ({ where }: { where: { stripePaymentIntentId?: string } }) =>
-            where.stripePaymentIntentId && state.status === "pending"
-              ? null
-              : { userId: 7, status: state.status },
+          findUnique: async ({
+            where,
+          }: {
+            where: { stripePaymentIntentId?: string; stripeCheckoutSessionId?: string };
+          }) => {
+            if (where.stripeCheckoutSessionId && state.purchaseMissing) return null;
+            if (where.stripePaymentIntentId && state.status === "pending") return null;
+            return { userId: 7, status: state.status };
+          },
+          create: async () => {
+            state.purchaseCreated = true;
+            state.status = "pending";
+            return { userId: 7, status: "pending" };
+          },
           updateMany: async ({ where, data }: { where: { status: string }; data: { status: string } }) => {
             if (state.status !== where.status) return { count: 0 };
             state.status = data.status;
@@ -55,6 +71,7 @@ const payload = JSON.stringify({
       payment_status: "paid",
       metadata: { purpose: "host_event_type_credit" },
       payment_intent: "pi_test_host_billing",
+      client_reference_id: "7",
     },
   },
 });
@@ -83,6 +100,8 @@ describe("host billing webhook", () => {
     state.status = "pending";
     state.credits = 0;
     state.refundRecorded = false;
+    state.purchaseMissing = false;
+    state.purchaseCreated = false;
     process.env.HOST_BILLING_STRIPE_SECRET_KEY = "sk_test_placeholder";
     process.env.HOST_BILLING_STRIPE_WEBHOOK_SECRET = webhookSecret;
   });
@@ -145,6 +164,42 @@ describe("host billing webhook", () => {
 
   it("rejects an invalid signature without granting credit", async () => {
     expect(await deliver("invalid")).toBe(400);
+    expect(state.credits).toBe(0);
+  });
+
+  it("records the purchase and grants the credit when the checkout row was never written", async () => {
+    state.purchaseMissing = true;
+    const signature = stripe.webhooks.generateTestHeaderString({ payload, secret: webhookSecret });
+
+    expect(await deliver(signature)).toBe(200);
+    expect(state.purchaseCreated).toBe(true);
+    expect(state.status).toBe("paid");
+    expect(state.credits).toBe(1);
+  });
+
+  it("does not credit a recovered purchase without a usable client reference", async () => {
+    state.purchaseMissing = true;
+    const anonymous = JSON.stringify({
+      id: "evt_test_host_billing_anonymous",
+      object: "event",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_test_host_billing",
+          object: "checkout.session",
+          payment_status: "paid",
+          metadata: { purpose: "host_event_type_credit" },
+          payment_intent: "pi_test_host_billing",
+        },
+      },
+    });
+    const signature = stripe.webhooks.generateTestHeaderString({
+      payload: anonymous,
+      secret: webhookSecret,
+    });
+
+    expect(await deliver(signature, anonymous)).toBe(503);
+    expect(state.purchaseCreated).toBe(false);
     expect(state.credits).toBe(0);
   });
 });
