@@ -1,5 +1,10 @@
 import process from "node:process";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
+import {
+  HOST_EVENT_TYPE_CHECKOUT_PURPOSE,
+  HOST_EVENT_TYPE_CURRENCY,
+  HOST_EVENT_TYPE_PRICE_CENTS,
+} from "@calcom/features/eventtypes/lib/hostEventBilling";
 import { prisma } from "@calcom/prisma";
 import type { NextApiRequest, NextApiResponse } from "next";
 import Stripe from "stripe";
@@ -28,12 +33,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     payment_method_types: ["card"],
     customer_email: user.email,
     client_reference_id: String(user.id),
-    metadata: { purpose: "host_event_type_credit" },
+    metadata: { purpose: HOST_EVENT_TYPE_CHECKOUT_PURPOSE },
     line_items: [
       {
         price_data: {
-          currency: "usd",
-          unit_amount: 100,
+          currency: HOST_EVENT_TYPE_CURRENCY,
+          unit_amount: HOST_EVENT_TYPE_PRICE_CENTS,
           product_data: { name: "Additional Cal.DIY event type" },
         },
         quantity: 1,
