@@ -40,6 +40,7 @@ vi.mock("@calcom/prisma", () => ({
   },
 }));
 
+import { MAX_HOST_BILLING_WEBHOOK_BYTES } from "../../../modules/host-billing/lib/readRequestBody";
 import handler from "./webhook";
 
 const webhookSecret = "whsec_test_host_billing";
@@ -145,6 +146,16 @@ describe("host billing webhook", () => {
 
   it("rejects an invalid signature without granting credit", async () => {
     expect(await deliver("invalid")).toBe(400);
+    expect(state.credits).toBe(0);
+  });
+
+  it("rejects an oversized body without granting credit", async () => {
+    const oversized = "x".repeat(MAX_HOST_BILLING_WEBHOOK_BYTES + 1);
+    const signature = stripe.webhooks.generateTestHeaderString({
+      payload: oversized,
+      secret: webhookSecret,
+    });
+    expect(await deliver(signature, oversized)).toBe(413);
     expect(state.credits).toBe(0);
   });
 });
