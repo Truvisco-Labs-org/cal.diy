@@ -3,6 +3,10 @@ import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
 import { prisma } from "@calcom/prisma";
 import type { NextApiRequest, NextApiResponse } from "next";
 import Stripe from "stripe";
+import {
+  HOST_BILLING_CHECKOUT_WINDOW_MS,
+  isHostBillingCheckoutThrottled,
+} from "../../../modules/host-billing/lib/checkoutThrottle";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") return res.status(405).end();
@@ -21,6 +25,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     select: { id: true, email: true },
   });
   if (!user) return res.status(401).end();
+
+  const recentPendingCheckouts = await prisma.hostEventPurchase.count({
+    where: {
+      userId: user.id,
+      status: "pending",
+      createdAt: { gte: new Date(Date.now() - HOST_BILLING_CHECKOUT_WINDOW_MS) },
+    },
+  });
+  if (isHostBillingCheckoutThrottled(recentPendingCheckouts)) {
+    return res.status(429).json({ error: "too_many_checkout_attempts" });
+  }
 
   const stripe = new Stripe(secretKey, { apiVersion: "2020-08-27" });
   const checkout = await stripe.checkout.sessions.create({
