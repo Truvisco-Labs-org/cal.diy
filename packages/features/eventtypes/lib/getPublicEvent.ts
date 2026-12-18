@@ -6,6 +6,7 @@ import { eventTypeMetaDataSchemaWithTypedApps } from "@calcom/app-store/zod-util
 import dayjs from "@calcom/dayjs";
 import { getBookingFieldsWithSystemFields } from "@calcom/features/bookings/lib/getBookingFields";
 import { getDefaultEvent, getUsernameList } from "@calcom/features/eventtypes/lib/defaultEvents";
+import { PermissionCheckService } from "@calcom/features/pbac/services/permission-check.service";
 import { UserRepository } from "@calcom/features/users/repositories/UserRepository";
 import { getOrgOrTeamAvatar, getPlaceholderAvatar } from "@calcom/lib/defaultAvatarImage";
 import { getUserAvatarUrl } from "@calcom/lib/getAvatarUrl";
@@ -25,18 +26,6 @@ import {
 } from "@calcom/prisma/zod-utils";
 import type { UserProfile } from "@calcom/types/UserProfile";
 
-class PermissionCheckService {
-  constructor(_prisma?: unknown) {}
-  async checkPermission(..._args: unknown[]) {
-    return true;
-  }
-  async hasPermission(..._args: unknown[]) {
-    return true;
-  }
-  async getTeamIdsWithPermission(..._args: unknown[]): Promise<number[]> {
-    return [];
-  }
-}
 const getSlugOrRequestedSlug = (slug: string) => ({ slug });
 const getBookerBaseUrlSync = (_orgSlug?: string | number | null): string =>
   process.env.NEXT_PUBLIC_WEBAPP_URL || "https://app.cal.com";
@@ -542,21 +531,14 @@ export const getPublicEvent = async (
   let canViewPrivateTeamMembers = false;
   if (currentUserId && event.teamId) {
     const permissionCheckService = new PermissionCheckService();
+    // The permission service also grants organization owners and admins access
+    // to the teams inside their organization, so no separate parent lookup here.
     canViewPrivateTeamMembers = await permissionCheckService.checkPermission({
       userId: currentUserId,
       teamId: event.teamId,
       permission: "team.read",
       fallbackRoles: [MembershipRole.ADMIN, MembershipRole.OWNER],
     });
-
-    if (!canViewPrivateTeamMembers && event.team?.parentId) {
-      canViewPrivateTeamMembers = await permissionCheckService.checkPermission({
-        userId: currentUserId,
-        teamId: event.team.parentId,
-        permission: "team.read",
-        fallbackRoles: [MembershipRole.ADMIN, MembershipRole.OWNER],
-      });
-    }
   }
 
   if (event.team?.isPrivate && !canViewPrivateTeamMembers) {
