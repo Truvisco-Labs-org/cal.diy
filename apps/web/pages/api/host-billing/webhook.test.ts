@@ -254,7 +254,10 @@ describe("host billing webhook", () => {
         object: {
           id: "cs_test_host_billing",
           object: "checkout.session",
+          mode: "payment",
           payment_status: "paid",
+          currency: "usd",
+          amount_total: 100,
           metadata: { purpose: "host_event_type_credit" },
           payment_intent: "pi_test_host_billing",
         },
